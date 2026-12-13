@@ -1,0 +1,555 @@
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const AE = window.AudioEngine, C = window.CURRICULUM;
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const dayNum = s => { const [y, m, d] = s.split('-').map(Number); return Math.round(new Date(y, m - 1, d).getTime() / 864e5); };
+
+/* ---------------- state ---------------- */
+const KEY = 'practiceCoach.v1';
+const blank = () => ({ done: {}, log: [], notes: [], rhythm: [], quiz: {}, plan: { date: '', len: 30, done: [] }, settings: { a4: 440, latency: 0, focus: ['guitar', 'piano', 'drums', 'voice'] } });
+let S = blank();
+try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blank(), JSON.parse(raw)); } catch (e) { }
+S.settings = Object.assign(blank().settings, S.settings);
+AE.a4 = S.settings.a4; AE.latency = S.settings.latency || 0;
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } header(); };
+
+function logPractice(min, track, what) { if (min > 0) { S.log.push({ d: today(), min: Math.round(min * 10) / 10, track, what }); save(); } }
+function streak() {
+  const days = new Set(S.log.map(l => l.d).concat(Object.values(S.done).map(v => v.d)));
+  let n = 0, t = dayNum(today());
+  if (!days.has(today())) t -= 1; // today not started yet still keeps yesterday's streak
+  const has = k => [...days].some(d => dayNum(d) === k);
+  while (has(t)) { n++; t--; }
+  return n;
+}
+function weekMin() { const t = dayNum(today()); return Math.round(S.log.filter(l => t - dayNum(l.d) < 7).reduce((a, l) => a + l.min, 0)); }
+function header() { $('#hStreak').textContent = streak(); $('#hMin').textContent = weekMin(); }
+const findLesson = id => { for (const t of C) for (const l of t.lessons) if (l.id === id) return { t, l }; return null; };
+const nextLesson = t => t.lessons.find(l => !S.done[l.id]) || t.lessons[t.lessons.length - 1];
+const trackPct = t => Math.round(100 * t.lessons.filter(l => S.done[l.id]).length / t.lessons.length);
+
+/* ---------------- nav ---------------- */
+const ICONS = {
+  today: '<path d="M4 6h16M4 12h16M4 18h10" />',
+  listen: '<path d="M12 3v10a3 3 0 0 1-6 0V9M18 9v4a6 6 0 0 1-12 0M12 19v2" />',
+  learn: '<path d="M3 6l9-3 9 3-9 3-9-3zM6 8v6c2 2 10 2 12 0V8" />',
+  ear: '<path d="M8 10a4 4 0 1 1 8 0c0 3-3 3-3 6a3 3 0 0 1-6 0" />',
+  write: '<path d="M4 20h4L19 9l-4-4L4 16v4z" />',
+  progress: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2" />'
+};
+const TABS = [['today', 'Today'], ['listen', 'Listen'], ['learn', 'Lessons'], ['ear', 'Ear'], ['write', 'Notebook'], ['progress', 'Progress']];
+function renderTabs(cur) {
+  $('#tabs').innerHTML = TABS.map(([k, n]) => `<a href="#${k}" class="${cur === k ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>${n}</a>`).join('');
+}
+
+let cleanup = [];
+function route() {
+  cleanup.forEach(f => { try { f(); } catch (e) { } }); cleanup = [];
+  AE.metro.stop();
+  const h = (location.hash || '#today').slice(1);
+  const [page, arg] = h.split('-');
+  const tab = page === 'lesson' || page === 'track' ? 'learn' : page === 'sources' ? 'progress' : page;
+  renderTabs(tab);
+  const V = $('#view');
+  const fn = { today: vToday, listen: vListen, learn: vLearn, track: vTrack, lesson: vLesson, ear: vEar, write: vWrite, progress: vProgress, sources: vSources }[page] || vToday;
+  fn(V, arg);
+  window.scrollTo(0, 0);
+  header();
+}
+window.addEventListener('hashchange', route);
+
+/* ---------------- mic helper ---------------- */
+async function needMic(box) {
+  try { await AE.startMic(); return true; }
+  catch (e) {
+    box.innerHTML = `<div class="banner"><b>I can't hear you yet.</b> ${e && e.name === 'NotAllowedError' ? 'Microphone access was blocked. Allow the microphone for this site in your browser settings (the lock or camera icon in the address bar), then try again.' : 'This page can\'t use the microphone here. Open the app from its own web address, or from the copy on your computer, in Chrome, Edge, Safari or Firefox.'}</div>`;
+    return false;
+  }
+}
+function micButton(label = 'Start listening') { return `<button class="pri" data-mic>${label}</button>`; }
+
+/* ---------------- TODAY ---------------- */
+function buildPlan() {
+  const len = S.plan.len || 30;
+  const focus = S.settings.focus.length ? S.settings.focus : ['guitar'];
+  const d = dayNum(today());
+  const inst = focus[d % focus.length], inst2 = focus[(d + 1) % focus.length];
+  const T = id => C.find(t => t.id === id);
+  const share = p => Math.max(3, Math.round(len * p));
+  return [
+    { k: 'warm', title: 'Warm up and tune', min: share(0.1), body: 'Tune with the Tuner, then 2 minutes of slow scales or rudiments. Loosen hands, shoulders and voice.', go: '#listen' },
+    { k: 'focus', title: 'Focus: ' + nextLesson(T(inst)).title, sub: T(inst).name, min: share(0.35), body: 'Deliberate practice: one clear goal, slow tempo, fix mistakes as they happen. Pass the listening check to complete it.', go: '#lesson-' + nextLesson(T(inst)).id, color: T(inst).color },
+    { k: 'ear', title: 'Ear training', min: share(0.15), body: 'Mixed intervals, chords and scale degrees. Sing each answer before you click.', go: '#ear', color: '#0f6f78' },
+    { k: 'theory', title: 'Theory: ' + nextLesson(T('theory')).title, min: share(0.15), body: 'Learn it, then apply it on your instrument right away.', go: '#lesson-' + nextLesson(T('theory')).id, color: '#e8452c' },
+    { k: 'mix', title: 'Review on ' + T(inst2).name, sub: 'interleaved review', min: share(0.1), body: 'Switch instrument and replay something you already passed. Switching keeps skills flexible.', go: '#track-' + inst2, color: T(inst2).color },
+    { k: 'song', title: 'Songwriting', min: share(0.15), body: 'Object writing or work on your current song. Finish ideas, even rough ones.', go: '#write', color: '#5b6b16' }
+  ];
+}
+function vToday(V) {
+  if (S.plan.date !== today()) { S.plan.date = today(); S.plan.done = []; save(); }
+  const plan = buildPlan();
+  const doneN = plan.filter(p => S.plan.done.includes(p.k)).length;
+  V.innerHTML = `
+  <div class="row" style="justify-content:space-between;align-items:end;margin-bottom:12px">
+    <div><h1>Today's practice</h1><p class="mute" style="margin:0">${doneN} of ${plan.length} blocks done. Mixed blocks, one clear goal each.</p></div>
+    <label class="row small">Session length <select id="len">${[15, 30, 45, 60, 90].map(n => `<option ${n === S.plan.len ? 'selected' : ''} value="${n}">${n} min</option>`).join('')}</select></label>
+  </div>
+  <div class="bar" style="margin-bottom:16px"><i style="width:${Math.round(100 * doneN / plan.length)}%"></i></div>
+  <div class="plan">${plan.map((p, i) => `
+    <div class="step ${S.plan.done.includes(p.k) ? 'done' : ''}">
+      <div class="dot" style="background:${p.color || '#0d4f56'}">${S.plan.done.includes(p.k) ? '✓' : i + 1}</div>
+      <div><b>${esc(p.title)}</b> <span class="pill">${p.min} min</span>${p.sub ? ` <span class="mute small">${esc(p.sub)}</span>` : ''}<div class="small mute">${esc(p.body)}</div></div>
+      <div class="row"><a href="${p.go}"><button>Open</button></a><button data-k="${p.k}" data-m="${p.min}" class="${S.plan.done.includes(p.k) ? '' : 'sec'}">${S.plan.done.includes(p.k) ? 'Undo' : 'Done'}</button></div>
+    </div>`).join('')}</div>
+  <div class="grid" style="margin-top:20px">
+    <div class="card"><h3>Your instruments this rotation</h3><p class="small mute">The focus block rotates through these day by day.</p><div class="row">${C.filter(t => !['theory', 'ear', 'song'].includes(t.id)).map(t => `<label class="row small"><input type="checkbox" data-f="${t.id}" ${S.settings.focus.includes(t.id) ? 'checked' : ''}> ${t.name}</label>`).join('')}</div></div>
+    <div class="card"><h3>How your teacher works</h3><p class="small">Every block has one goal. Practise slowly enough to be correct, let the app check you, then speed up. Short daily sessions you keep up beat long ones you skip.</p><a href="#sources">Why this method</a></div>
+  </div>`;
+  $('#len').onchange = e => { S.plan.len = +e.target.value; save(); vToday(V); };
+  V.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
+    const k = b.dataset.k, i = S.plan.done.indexOf(k);
+    if (i >= 0) { S.plan.done.splice(i, 1); const li = S.log.findIndex(l => l.d === today() && l.what === 'plan:' + k); if (li >= 0) S.log.splice(li, 1); }
+    else { S.plan.done.push(k); logPractice(+b.dataset.m, k, 'plan:' + k); }
+    save(); vToday(V);
+  });
+  V.querySelectorAll('[data-f]').forEach(c => c.onchange = () => {
+    S.settings.focus = [...V.querySelectorAll('[data-f]:checked')].map(x => x.dataset.f); save(); vToday(V);
+  });
+}
+
+/* ---------------- LISTEN ---------------- */
+const GUITAR = ['E2', 'A2', 'D3', 'G3', 'B3', 'E4'];
+function gaugeSVG() {
+  const ticks = [];
+  for (let c = -50; c <= 50; c += 10) { const a = (c / 50) * 60 * Math.PI / 180; const x1 = 200 + Math.sin(a) * 150, y1 = 190 - Math.cos(a) * 150, x2 = 200 + Math.sin(a) * (c % 50 ? 138 : 128), y2 = 190 - Math.cos(a) * (c % 50 ? 138 : 128); ticks.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="currentColor" stroke-width="${c === 0 ? 4 : 2}" opacity="${c === 0 ? 1 : .5}"/>`); }
+  return `<svg class="gauge" viewBox="0 0 400 210" aria-hidden="true"><path d="M70 115 A150 150 0 0 1 330 115" stroke="var(--line)" stroke-width="18" fill="none"/><path d="M174 42 A150 150 0 0 1 226 42" stroke="var(--good)" stroke-width="18" fill="none"/>${ticks.join('')}<line id="needle" x1="200" y1="190" x2="200" y2="50" stroke="var(--acc)" stroke-width="5" stroke-linecap="round"/><circle cx="200" cy="190" r="10" fill="var(--acc)"/></svg>`;
+}
+function vListen(V, sub) {
+  sub = sub || 'tuner';
+  V.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:12px"><h1 style="margin:0">Listen</h1>
+    <div class="row">${[['tuner', 'Tuner'], ['chords', 'Chords'], ['rhythm', 'Metronome and rhythm']].map(([k, n]) => `<a href="#listen-${k}"><button class="${k === sub ? 'sec' : ''}">${n}</button></a>`).join('')}</div></div><div id="lv"></div>`;
+  const box = $('#lv');
+  ({ tuner: lTuner, chords: lChords, rhythm: lRhythm }[sub] || lTuner)(box);
+}
+function lTuner(box) {
+  box.innerHTML = `<div class="card tuner">
+    <div class="row"><label class="small">Mode <select id="tmode"><option value="chrom">Chromatic (any note, voice, piano)</option><option value="gtr">Guitar standard E A D G B E</option></select></label>
+    <label class="small">A4 = <input id="a4" type="number" min="415" max="466" value="${S.settings.a4}" style="width:90px"> Hz</label></div>
+    <div class="note" id="tn">–</div>
+    ${gaugeSVG()}
+    <div class="cents" id="tc">Play or sing a single note</div>
+    <div class="small mute" id="tf"></div>
+    <div id="mic">${micButton()}</div>
+  </div>`;
+  $('#a4').onchange = e => { S.settings.a4 = AE.a4 = Math.max(415, Math.min(466, +e.target.value || 440)); save(); };
+  let hold = 0, last = null;
+  $('[data-mic]').onclick = async () => {
+    if (!await needMic($('#mic'))) return;
+    $('#mic').innerHTML = '<span class="small mute">Listening. Play one note at a time.</span>';
+    cleanup.push(AE.on(({ pitch }) => {
+      const n = $('#needle'); if (!n) return;
+      if (!pitch) { if (++hold > 20) { $('#tn').textContent = '–'; } return; }
+      hold = 0;
+      let name = pitch.name, cents = pitch.cents;
+      if ($('#tmode').value === 'gtr') {
+        let best = null; for (const s of GUITAR) { const m = DSP.noteToMidi(s); if (!best || Math.abs(pitch.midi - m) < Math.abs(pitch.midi - best.m)) best = { s, m }; }
+        name = best.s; cents = (pitch.midi - best.m) * 100;
+      }
+      last = last === null ? cents : last * 0.6 + cents * 0.4;
+      const c = Math.max(-50, Math.min(50, last));
+      n.setAttribute('transform', `rotate(${c / 50 * 60} 200 190)`);
+      $('#tn').textContent = name;
+      const ok = Math.abs(last) < 5;
+      if (Math.abs(cents) > 100) { $('#tc').innerHTML = `<span class="off">${pitch.name} is not near a string</span>`; $('#tf').textContent = pitch.freq.toFixed(1) + ' Hz'; return; }
+      $('#tc').innerHTML = `<span class="${ok ? 'ok' : 'off'}">${ok ? 'In tune' : (last > 0 ? 'Sharp, tune down' : 'Flat, tune up')}</span> · ${last > 0 ? '+' : ''}${Math.round(last)} cents`;
+      $('#tf').textContent = pitch.freq.toFixed(1) + ' Hz';
+    }));
+  };
+}
+function lChords(box) {
+  box.innerHTML = `<div class="grid"><div class="card tuner"><div class="small mute">Chord I hear</div><div class="note" id="cn">–</div><div id="cq" class="mute">Strum or play a chord and let it ring</div><div id="mic">${micButton()}</div></div>
+  <div class="card"><h3>Notes in the sound</h3><div class="chroma" id="ch">${DSP.NOTE_NAMES.map(n => `<div style="height:2%"><span>${n}</span></div>`).join('')}</div><h3 style="margin-top:36px">Recent chords</h3><div class="chips" id="hist"></div></div></div>
+  <p class="small mute" style="margin-top:12px">Works best with clean, ringing chords on guitar or piano in a quiet room. It knows major, minor, 7, maj7, m7, dim, sus2, sus4 and power chords.</p>`;
+  let stable = { s: '', n: 0 }, hist = [];
+  $('[data-mic]').onclick = async () => {
+    if (!await needMic($('#mic'))) return;
+    $('#mic').innerHTML = '<span class="small mute">Listening…</span>';
+    cleanup.push(AE.on(({ chroma, chord }) => {
+      if (!chroma) return;
+      const bars = $('#ch'); if (!bars) return;
+      [...bars.children].forEach((d, i) => d.style.height = Math.max(2, Math.round(chroma[i] * 100)) + '%');
+      if (chord && chord.score > 0.78) {
+        stable = stable.s === chord.symbol ? { s: chord.symbol, n: stable.n + 1 } : { s: chord.symbol, n: 1 };
+        if (stable.n === 3) {
+          $('#cn').textContent = chord.symbol; $('#cq').textContent = DSP.pcName(chord.root) + ' ' + chord.type.name;
+          if (hist[0] !== chord.symbol) { hist.unshift(chord.symbol); hist = hist.slice(0, 12); $('#hist').innerHTML = hist.map(h => `<span class="chip">${esc(h)}</span>`).join(''); }
+        }
+      }
+    }));
+  };
+}
+function lRhythm(box) {
+  box.innerHTML = `<div class="grid">
+  <div class="card"><h3>Metronome</h3>
+    <div class="big"><span id="bpmv">${AE.metro.bpm}</span> bpm</div>
+    <input type="range" id="bpm" min="30" max="240" value="${AE.metro.bpm}" aria-label="Tempo">
+    <div class="row" style="margin:10px 0"><button id="m5">−5</button><button id="p5">+5</button><button id="tap">Tap tempo</button></div>
+    <div class="row"><label class="small">Beats/bar <select id="bpb">${[2, 3, 4, 5, 6, 7].map(n => `<option ${n === 4 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label class="small">Clicks <select id="sub"><option value="1">Quarters</option><option value="2">Eighths</option><option value="3">Triplets</option><option value="4">Sixteenths</option></select></label>
+    <label class="row small"><input type="checkbox" id="gap"> Gap bars (silent every other 2 bars)</label></div>
+    <div class="beats" id="bdots" style="margin:14px 0"></div>
+    <div class="row"><button class="pri" id="go">Start</button><button class="sec" id="score">Start and score me</button></div>
+  </div>
+  <div class="card"><h3>Your timing</h3><p class="small mute">Play on every beat (clap, strum, hit a pad). Each mark is one hit: left is early, right is late.</p>
+    <div class="timing" id="tl"><div class="c"></div></div>
+    <div class="row small mute" style="justify-content:space-between"><span>early</span><span>on the beat</span><span>late</span></div>
+    <div class="coach" id="coach" style="margin-top:12px">Press "Start and score me", then play along.</div>
+    <div id="mic"></div>
+    <details><summary>Calibrate for your device (recommended once)</summary><p class="small">Speakers and microphones add delay. Press Calibrate and clap exactly on 8 clicks at 80 bpm. Use speakers, not Bluetooth headphones. Current offset: <b id="lat">${Math.round(AE.latency * 1000)} ms</b></p><button id="cal">Calibrate</button></details>
+  </div></div>`;
+  const M = AE.metro, setB = v => { M.bpm = Math.max(30, Math.min(240, v)); $('#bpm').value = M.bpm; $('#bpmv').textContent = M.bpm; };
+  $('#bpm').oninput = e => setB(+e.target.value);
+  $('#m5').onclick = () => setB(M.bpm - 5); $('#p5').onclick = () => setB(M.bpm + 5);
+  let taps = []; $('#tap').onclick = () => { const t = performance.now(); taps = taps.filter(x => t - x < 3000); taps.push(t); if (taps.length > 2) { const d = (taps[taps.length - 1] - taps[0]) / (taps.length - 1); setB(Math.round(60000 / d)); } };
+  const dots = n => $('#bdots').innerHTML = Array.from({ length: +$('#bpb').value }, (_, i) => `<i class="${i === n ? 'now' : ''}"></i>`).join('');
+  dots(-1);
+  let scoring = false, onsets = [], offOn = null;
+  const stop = () => { M.stop(); $('#go').textContent = 'Start'; if (offOn) { offOn(); offOn = null; } if (scoring) finish(); scoring = false; };
+  cleanup.push(stop);
+  const start = () => {
+    const bpb = +$('#bpb').value, gap = $('#gap').checked;
+    M.onBeat = n => dots(n % bpb);
+    M.start({ beatsPerBar: bpb, sub: +$('#sub').value, silent: gap ? (b => Math.floor(b / bpb) % 4 >= 2) : null });
+    $('#go').textContent = 'Stop';
+  };
+  $('#go').onclick = () => M.running ? stop() : start();
+  function draw() {
+    const tl = $('#tl'); if (!tl) return;
+    const beats = M.beats.slice(1);
+    const per = 60 / M.bpm;
+    tl.innerHTML = '<div class="c"></div>' + onsets.slice(-24).map(o => {
+      let best = Infinity; for (const b of M.beats) { const d = o - b; if (Math.abs(d) < Math.abs(best)) best = d; }
+      const frac = Math.max(-0.5, Math.min(0.5, best / per));
+      return `<b style="left:${50 + frac * 100}%;opacity:.8"></b>`;
+    }).join('');
+    return beats;
+  }
+  function finish() {
+    const beats = M.beats.filter(b => b > M.startAt + 60 / M.bpm * M.beatsPerBar - 0.01 && b <= AE.getCtx().currentTime);
+    if (beats.length < 4) return;
+    const r = DSP.scoreRhythm(onsets, beats, Math.min(180, 60000 / M.bpm / 3));
+    S.rhythm.push({ d: today(), bpm: M.bpm, score: r.score }); S.rhythm = S.rhythm.slice(-200);
+    logPractice((beats.length * 60 / M.bpm) / 60, 'rhythm', 'rhythm ' + M.bpm);
+    $('#coach').innerHTML = rhythmAdvice(r, M.bpm);
+  }
+  $('#score').onclick = async () => {
+    if (M.running) stop();
+    if (!await needMic($('#mic'))) return;
+    onsets = []; scoring = true;
+    offOn = AE.onOnset(t => { onsets.push(t); draw(); });
+    start();
+    $('#coach').textContent = 'Count-in: first bar is free. Then play on every beat. Press Stop when done.';
+  };
+  $('#cal').onclick = async () => {
+    if (!await needMic($('#mic'))) return;
+    stop();
+    const old = AE.latency, keep = M.bpm; AE.latency = 0; onsets = [];
+    const off = AE.onOnset(t => onsets.push(t));
+    M.onBeat = () => { };
+    M.start({ bpm: 80, beatsPerBar: 4, sub: 1, silent: null });
+    $('#coach').textContent = 'Listen for one bar, then clap on the next 8 clicks…';
+    setTimeout(() => {
+      M.stop(); off(); M.bpm = keep;
+      const beats = M.beats.slice(4, 12), ds = [];
+      for (const b of beats) { let best = null; for (const o of onsets) if (Math.abs(o - b) < 0.25 && (best === null || Math.abs(o - b) < Math.abs(best))) best = o - b; if (best !== null) ds.push(best); }
+      if (ds.length >= 5) { ds.sort((a, b) => a - b); AE.latency = ds[Math.floor(ds.length / 2)]; S.settings.latency = AE.latency; save(); $('#coach').textContent = `Calibrated. Offset ${Math.round(AE.latency * 1000)} ms from ${ds.length} claps.`; }
+      else { AE.latency = old; $('#coach').textContent = 'I only heard ' + ds.length + ' claps. Clap louder or closer to the mic and try again.'; }
+      $('#lat').textContent = Math.round(AE.latency * 1000) + ' ms';
+    }, (60 / 80) * 13 * 1000);
+  };
+}
+function rhythmAdvice(r, bpm) {
+  const parts = [`<b>Score ${r.score}/100</b> at ${bpm} bpm. Average error ${Math.round(r.absMean)} ms.`];
+  if (r.missed) parts.push(`${r.missed} beat${r.missed > 1 ? 's' : ''} missed or too far off.`);
+  if (r.extra > 2) parts.push(`I heard ${r.extra} extra sounds. Play only on the beat, or mute other noise.`);
+  if (r.mean < -12) parts.push(`You tend to rush (about ${Math.round(-r.mean)} ms early). Relax and let the click come to you.`);
+  else if (r.mean > 12) parts.push(`You tend to drag (about ${Math.round(r.mean)} ms late). Anticipate slightly and keep your motion going.`);
+  if (r.score >= 85) parts.push('Solid. Next: raise the tempo 5 bpm, or try gap bars.');
+  else if (r.score < 60) parts.push('Drop the tempo 10 bpm and count out loud.');
+  return parts.join(' ');
+}
+
+/* ---------------- LEARN ---------------- */
+function vLearn(V) {
+  V.innerHTML = `<h1>Lessons</h1><p class="mute">Graded paths, Foundation to Advanced. Each lesson has a goal, a short explanation, a practice routine and a listening check.</p>
+  <div class="tracks">${C.map(t => `<a href="#track-${t.id}" style="text-decoration:none"><div class="track" style="background:${t.color}"><b style="font-size:20px">${t.name}</b><span class="small">${esc(t.blurb)}</span><div class="bar"><i style="width:${trackPct(t)}%"></i></div><span class="small">${trackPct(t)}% · next: ${esc(nextLesson(t).title)}</span></div></a>`).join('')}</div>`;
+}
+function vTrack(V, id) {
+  const t = C.find(x => x.id === id) || C[0];
+  V.innerHTML = `<a href="#learn">All paths</a><h1 style="color:${t.color};margin-top:8px">${t.name}</h1><p>${esc(t.blurb)}</p>
+  <div class="lessons">${t.lessons.map(l => `<a href="#lesson-${l.id}" style="text-decoration:none;color:inherit"><button class="lesson ${S.done[l.id] ? 'done' : ''}" style="width:100%"><span class="ck">${S.done[l.id] ? '✓' : ''}</span><span><b>${esc(l.title)}</b><br><span class="small mute">${esc(l.goal)}</span></span><span class="pill">${l.level}</span></button></a>`).join('')}</div>`;
+}
+function vLesson(V, id) {
+  const f = findLesson(id); if (!f) return vLearn(V);
+  const { t, l } = f, i = t.lessons.indexOf(l), nx = t.lessons[i + 1];
+  V.innerHTML = `<a href="#track-${t.id}">${t.name}</a> <span class="pill">${l.level}</span>
+  <h1 style="margin-top:8px">${esc(l.title)}</h1><p><b>Goal:</b> ${esc(l.goal)}</p>
+  <div class="grid"><div>${l.body.map(p => `<p>${esc(p)}</p>`).join('')}<h3>Practice routine</h3><ol>${l.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><p class="small"><b>Teacher's tip:</b> ${esc(l.tip)}</p></div>
+  <div class="card"><h3>Check: ${esc(l.check.label)}</h3><div id="chk"></div></div></div>
+  <div class="row" style="margin-top:16px">${S.done[l.id] ? `<span class="pill" style="background:var(--good);color:#fff">Passed ${esc(S.done[l.id].d)}</span>` : ''}<button id="mark">${S.done[l.id] ? 'Mark not done' : 'Mark done without check'}</button>${nx ? `<a href="#lesson-${nx.id}"><button>Next: ${esc(nx.title)}</button></a>` : ''}</div>`;
+  $('#mark').onclick = () => { if (S.done[l.id]) delete S.done[l.id]; else S.done[l.id] = { d: today(), score: null }; save(); vLesson(V, id); };
+  const pass = (score) => { S.done[l.id] = { d: today(), score }; logPractice(5, t.id, l.id); save(); };
+  const box = $('#chk');
+  ({ notes: chkNotes, chord: chkChords, rhythm: chkRhythm, sing: chkSing, quiz: chkQuiz, write: chkWrite }[l.check.type])(box, l.check, pass, () => vLesson(V, id));
+}
+function passMsg(box, txt, redo) {
+  box.insertAdjacentHTML('beforeend', `<div class="coach" style="border-color:var(--good);margin-top:12px"><b>Passed.</b> ${txt}</div><button id="redo" style="margin-top:8px">Try again</button>`);
+  $('#redo').onclick = redo;
+}
+function chkNotes(box, ck, pass, redo) {
+  const tg = ck.notes; let idx = 0, stable = { m: null, n: 0 }, misses = 0, fresh = true, lastHit = null;
+  box.innerHTML = `<div class="chips" id="cps">${tg.map((n, i) => `<span class="chip ${i === 0 ? 'cur' : ''}">${n}</span>`).join('')}</div><div class="coach" id="co" style="margin-top:12px">Press start, then play the notes in order, one at a time.</div><div class="row" style="margin-top:10px" id="mic">${micButton('Start')}<button id="hear">Hear it</button></div>`;
+  $('#hear').onclick = () => { let prev = null; AE.arp(tg.map(n => { if (/\d/.test(n)) return prev = DSP.noteToMidi(n); let m = 60 + pc(n); if (prev !== null) { while (m - prev > 6) m -= 12; while (prev - m > 6) m += 12; } return prev = m; }), 0.45); };
+  const pc = n => /\d/.test(n) ? ((DSP.noteToMidi(n) % 12) + 12) % 12 : DSP.NOTE_NAMES.indexOf(n);
+  $('[data-mic]').onclick = async () => {
+    if (!await needMic($('#mic'))) return;
+    $('[data-mic]').remove();
+    let wait = 0;
+    cleanup.push(AE.onOnset(() => { fresh = true; }));
+    const off = AE.on(({ pitch }) => {
+      if (idx >= tg.length) return;
+      if (wait > 0) { wait--; return; }
+      if (!pitch || pitch.clarity < 0.85) { stable.n = 0; return; }
+      stable = stable.m === pitch.near ? { m: pitch.near, n: stable.n + 1 } : { m: pitch.near, n: 1 };
+      if (stable.n !== 4) return;
+      if (pitch.near === lastHit && !fresh) return; // same note still ringing: wait for a new attack
+      const want = tg[idx], heard = pitch.name, ok = ck.octave ? pitch.near === DSP.noteToMidi(want) : ((pitch.near % 12) + 12) % 12 === pc(want);
+      if (ok) {
+        idx++; wait = 6; lastHit = pitch.near; fresh = false;
+        const cps = $('#cps').children; cps[idx - 1].className = 'chip hit'; if (cps[idx]) cps[idx].className = 'chip cur';
+        $('#co').textContent = Math.abs(pitch.cents) > 20 ? `${heard} is right, but ${Math.round(Math.abs(pitch.cents))} cents ${pitch.cents > 0 ? 'sharp' : 'flat'}. Check your tuning.` : `Yes, ${heard}.` + (idx < tg.length ? ` Next: ${tg[idx]}.` : '');
+        if (idx >= tg.length) { off(); const sc = Math.max(0, 100 - misses * 8); pass(sc); passMsg(box, misses ? `${misses} wrong note${misses > 1 ? 's' : ''} on the way. Play it again slowly until it is clean.` : 'Clean run, no wrong notes.', redo); }
+      } else {
+        misses++; wait = 4;
+        const diff = ck.octave ? pitch.near - DSP.noteToMidi(want) : (((pitch.near % 12) - pc(want) + 18) % 12) - 6;
+        $('#co').textContent = `I heard ${heard}. I'm listening for ${want}` + (diff ? ` (${Math.abs(diff)} half step${Math.abs(diff) > 1 ? 's' : ''} ${diff > 0 ? 'lower' : 'higher'}).` : '.');
+      }
+    });
+    cleanup.push(off);
+    $('#co').textContent = `Listening. Play ${tg[0]}.`;
+  };
+}
+function chkChords(box, ck, pass, redo) {
+  const tg = ck.chords; let idx = 0, st = { s: '', n: 0 }, wrong = {};
+  box.innerHTML = `<div class="chips" id="cps">${tg.map((n, i) => `<span class="chip ${i === 0 ? 'cur' : ''}">${n}</span>`).join('')}</div><div class="coach" id="co" style="margin-top:12px">Press start, then play and hold each chord until it turns green.</div><div class="row" style="margin-top:10px" id="mic">${micButton('Start')}</div>`;
+  $('[data-mic]').onclick = async () => {
+    if (!await needMic($('#mic'))) return;
+    $('[data-mic]').remove();
+    let wait = 0;
+    const off = AE.on(({ chord, chroma }) => {
+      if (!chord || idx >= tg.length) return;
+      if (wait > 0) { wait--; return; }
+      st = st.s === chord.symbol ? { s: chord.symbol, n: st.n + 1 } : { s: chord.symbol, n: 1 };
+      if (st.n < 3 || chord.score < 0.72) return;
+      if (chord.symbol === tg[idx]) {
+        idx++; wait = 8; st = { s: '', n: 0 };
+        const cps = $('#cps').children; cps[idx - 1].className = 'chip hit'; if (cps[idx]) cps[idx].className = 'chip cur';
+        $('#co').textContent = `Clean ${chord.symbol}.` + (idx < tg.length ? ` Now ${tg[idx]}.` : '');
+        if (idx >= tg.length) { off(); pass(100); passMsg(box, 'Every chord recognised. Now play the sequence with the metronome at 60 bpm, 4 beats each.', redo); }
+      } else if (st.n === 6) {
+        wrong[tg[idx]] = (wrong[tg[idx]] || 0) + 1;
+        const heard = [...chroma].map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).slice(0, 4).filter(x => x[0] > 0.25).map(x => DSP.pcName(x[1]));
+        $('#co').textContent = `That sounds like ${chord.symbol} (strongest notes: ${heard.join(' ')}). I'm listening for ${tg[idx]}. Check each string or key rings clearly.`;
+      }
+    });
+    cleanup.push(off);
+    $('#co').textContent = `Listening. Play ${tg[0]}.`;
+  };
+}
+function chkRhythm(box, ck, pass, redo) {
+  box.innerHTML = `<p class="small">One bar count-in, then ${ck.beats} beats of ${({ 1: 'quarter notes', 2: 'eighth notes', 3: 'triplets', 4: 'sixteenths' })[ck.sub]} at ${ck.bpm} bpm.${ck.gap ? ' The click drops out every other bar: keep going.' : ''} Play one sound per click.</p><div class="beats" id="bd"></div><div class="coach" id="co" style="margin-top:12px">Press start.</div><div class="row" style="margin-top:10px" id="mic">${micButton('Start')}</div>`;
+  const M = AE.metro, total = ck.beats;
+  const bpmEff = ck.bpm * ck.sub; // each click is one note
+  $('#bd').innerHTML = Array.from({ length: total }, () => '<i></i>').join('');
+  $('[data-mic]').onclick = async () => {
+    if (!await needMic($('#mic'))) return;
+    $('[data-mic]').disabled = true;
+    const onsets = []; const off = AE.onOnset(t => onsets.push(t));
+    const countIn = 4 * ck.sub;
+    M.onBeat = n => {
+      const k = n - countIn;
+      $('#co').textContent = k < 0 ? 'Count-in ' + (Math.floor(n / ck.sub) + 1) : 'Play!';
+      if (k >= 0 && k < total) { const d = $('#bd').children[k]; if (d) d.className = 'now'; }
+      if (k === total) {
+        M.stop(); off(); M.bpm = ck.bpm;
+        const beats = M.beats.slice(countIn, countIn + total);
+        const r = DSP.scoreRhythm(onsets.filter(o => o > beats[0] - 0.3), beats, Math.min(160, 60000 / bpmEff / 2.5));
+        [...$('#bd').children].forEach((d, i) => { const e = r.errs[i]; d.className = e === null ? 'miss' : e < -25 ? 'early' : e > 25 ? 'late' : 'on'; });
+        S.rhythm.push({ d: today(), bpm: ck.bpm, score: r.score }); save();
+        $('#co').innerHTML = rhythmAdvice(r, ck.bpm) + '<br><span class="small mute">Green on time, orange early, teal late, red missed.</span>';
+        if (r.score >= 75) { pass(r.score); passMsg(box, 'Timing is solid enough to move on.', redo); }
+        else box.insertAdjacentHTML('beforeend', '<p class="small">You need 75 to pass. <button id="again">Try again</button></p>'), $('#again').onclick = redo;
+      }
+    };
+    const keep = M.bpm; cleanup.push(() => { M.bpm = keep; });
+    M.start({ bpm: bpmEff, beatsPerBar: 4 * ck.sub, sub: 1, silent: ck.gap ? (b => b >= countIn && Math.floor((b - countIn) / 4) % 2 === 1) : null });
+    cleanup.push(() => { M.stop(); off(); });
+  };
+}
+function chkSing(box, ck, pass, redo) {
+  const tg = ck.notes, hold = (ck.hold || 0.8); let idx = 0, held = 0, lastT = 0, cents = [];
+  box.innerHTML = `<div class="chips" id="cps">${tg.map((n, i) => `<span class="chip ${i === 0 ? 'cur' : ''}">${n}</span>`).join('')}</div>
+  <div class="tuner" style="padding:8px">${gaugeSVG()}<div class="cents" id="sc">–</div></div>
+  <div class="coach" id="co">Press "Play note", listen, then sing it back and hold it.</div><div class="row" style="margin-top:10px" id="mic"><button id="pl">Play note</button>${micButton('Start listening')}</div>`;
+  $('#pl').onclick = () => AE.tone(DSP.noteToMidi(tg[Math.min(idx, tg.length - 1)]), 0, 1.6, 'sine', 0.3);
+  $('[data-mic]').onclick = async () => {
+    if (!await needMic($('#mic'))) return;
+    $('[data-mic]').remove();
+    const off = AE.on(({ pitch, t }) => {
+      if (idx >= tg.length) return;
+      const dt = lastT ? t - lastT : 0; lastT = t;
+      if (!pitch) { held = Math.max(0, held - dt); return; }
+      const target = DSP.noteToMidi(tg[idx]);
+      let d = pitch.midi - target; d = d - 12 * Math.round(d / 12); // any octave
+      const c = Math.round(d * 100);
+      const n = $('#needle'); if (n) n.setAttribute('transform', `rotate(${Math.max(-50, Math.min(50, c)) / 50 * 60} 200 190)`);
+      $('#sc').innerHTML = Math.abs(c) <= 25 ? `<span class="ok">${c > 0 ? '+' : ''}${c} cents, hold it</span>` : `<span class="off">${Math.abs(c) > 100 ? (c > 0 ? 'Too high, come down' : 'Too low, go up') : (c > 0 ? 'A bit sharp' : 'A bit flat')} (${c > 0 ? '+' : ''}${c})</span>`;
+      if (Math.abs(c) <= 25) { held += dt; cents.push(Math.abs(c)); } else held = Math.max(0, held - dt * 0.5);
+      if (held >= hold) {
+        idx++; held = 0;
+        const cps = $('#cps').children; cps[idx - 1].className = 'chip hit'; if (cps[idx]) cps[idx].className = 'chip cur';
+        if (idx < tg.length) { $('#co').textContent = `Good. Next: ${tg[idx]}. Press "Play note" to hear it.`; }
+        else { off(); const avg = Math.round(cents.reduce((a, b) => a + b, 0) / Math.max(1, cents.length)); pass(Math.max(0, 100 - avg * 2)); passMsg(box, `Average distance from the note: ${avg} cents.${avg > 12 ? ' Aim for under 10 by holding steadier air.' : ' Very accurate.'}`, redo); }
+      }
+    });
+    cleanup.push(off);
+    $('#co').textContent = `Sing ${tg[0]} and hold it.`;
+  };
+}
+function chkQuiz(box, ck, pass, redo) {
+  quiz(box, ck.kind, 10, (right) => {
+    if (right >= 8) { pass(right * 10); passMsg(box, `${right}/10.`, redo); }
+    else box.insertAdjacentHTML('beforeend', `<p>${right}/10. You need 8. <button id="again">Try again</button></p>`), $('#again').onclick = redo;
+  });
+}
+let pendingWrite = null;
+function chkWrite(box, ck, pass) {
+  box.innerHTML = `<p class="small">Write for ${ck.minutes} minutes in the notebook. When the timer finishes, this lesson is marked passed.</p><a href="#write"><button class="pri">Open notebook</button></a>`;
+  pendingWrite = { min: ck.minutes, pass };
+}
+
+/* ---------------- EAR ---------------- */
+const IVN = ['Unison', 'm2', 'M2', 'm3', 'M3', 'P4', 'Tritone', 'P5', 'm6', 'M6', 'm7', 'M7', 'Octave'];
+const CHQ = [['Major', [0, 4, 7]], ['Minor', [0, 3, 7]], ['Diminished', [0, 3, 6]], ['Augmented', [0, 4, 8]], ['Dominant 7', [0, 4, 7, 10]], ['Major 7', [0, 4, 7, 11]], ['Minor 7', [0, 3, 7, 10]]];
+const MAJ = [0, 2, 4, 5, 7, 9, 11];
+function quiz(box, kind, total, done) {
+  const st = S.quiz[kind] || (S.quiz[kind] = { r: 0, t: 0, set: null });
+  let n = 0, right = 0, q = null, answered = false;
+  const pool = () => kind === 'interval' ? (st.t < 40 ? [2, 4, 5, 7, 12] : st.t < 120 ? [2, 3, 4, 5, 7, 9, 12] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) : kind === 'chord' ? (st.t < 40 ? [0, 1, 2, 4] : [0, 1, 2, 3, 4, 5, 6]) : [0, 1, 2, 3, 4, 5, 6];
+  const labels = kind === 'interval' ? pool().map(i => [i, IVN[i]]) : kind === 'chord' ? pool().map(i => [i, CHQ[i][0]]) : pool().map(i => [i, String(i + 1)]);
+  function play() {
+    if (kind === 'interval') { if (q.harm) AE.chord([q.root, q.root + q.a], 0, 1.4); else AE.arp([q.root, q.root + q.a], 0.6, 1); }
+    else if (kind === 'chord') AE.chord(CHQ[q.a][1].map(x => q.root + x), 0, 1.6);
+    else { const k = q.root; [[0, 4, 7], [5, 9, 12], [7, 11, 14], [0, 4, 7]].forEach((c, i) => AE.chord(c.map(x => k + x), i * 0.55, 0.6)); AE.tone(k + MAJ[q.a] + 12, 2.6, 1.2); }
+  }
+  function next() {
+    if (n >= total) { box.querySelector('.ans-row').innerHTML = ''; done && done(right); $('#qf').innerHTML = `<b>${right}/${total}</b> this round.`; return; }
+    const p = pool();
+    q = { a: p[Math.floor(Math.random() * p.length)], root: 48 + Math.floor(Math.random() * 12), harm: kind === 'interval' && Math.random() < 0.25 };
+    answered = false; n++;
+    $('#qn').textContent = `Question ${n} of ${total}` + (q.harm ? ' · played together' : '');
+    $('#qf').textContent = 'Listen, sing it, then answer.';
+    play();
+  }
+  box.innerHTML = `<div class="quiz"><div class="row"><span id="qn" class="mute small"></span><button id="rep">Play again</button></div>
+  <div class="row ans-row" style="margin:12px 0">${labels.map(([v, l]) => `<button class="ans" data-v="${v}">${l}</button>`).join('')}</div>
+  <div class="coach" id="qf">Press start.</div><div class="row" style="margin-top:10px"><button class="pri" id="qs">Start</button></div></div>`;
+  $('#rep').onclick = () => q && play();
+  $('#qs').onclick = () => { $('#qs').remove(); next(); };
+  box.querySelectorAll('.ans').forEach(b => b.onclick = () => {
+    if (!q || answered) return; answered = true;
+    const v = +b.dataset.v, ok = v === q.a;
+    st.t++; if (ok) { st.r++; right++; } save();
+    const name = kind === 'interval' ? IVN[q.a] : kind === 'chord' ? CHQ[q.a][0] : 'degree ' + (q.a + 1);
+    $('#qf').innerHTML = ok ? `<span class="ok">Right: ${name}.</span>` : `<span class="off">It was ${name}.</span> Listen once more.`;
+    if (!ok) setTimeout(play, 300);
+    setTimeout(next, ok ? 900 : 2600);
+  });
+}
+function vEar(V, kind) {
+  kind = kind || 'interval';
+  const st = S.quiz[kind] || { r: 0, t: 0 };
+  V.innerHTML = `<h1>Ear trainer</h1><p class="mute">Hear it, sing it, name it. New answer options unlock as you get more right.</p>
+  <div class="row" style="margin-bottom:12px">${[['interval', 'Intervals'], ['chord', 'Chord qualities'], ['degree', 'Scale degrees']].map(([k, n]) => `<a href="#ear-${k}"><button class="${k === kind ? 'sec' : ''}">${n}</button></a>`).join('')}</div>
+  <div class="grid"><div class="card" id="qz"></div><div class="card"><h3>All-time accuracy</h3><div class="big">${st.t ? Math.round(100 * st.r / st.t) : 0}%</div><p class="small mute">${st.r} right of ${st.t}</p><p class="small">${kind === 'degree' ? 'You hear a I-IV-V-I cadence to set the key, then one note. Name its scale degree.' : kind === 'chord' ? 'Listen for colour: bright, dark, tense or bluesy.' : 'Mostly ascending; about one in four are played together.'}</p></div></div>`;
+  quiz($('#qz'), kind, 20, r => { logPractice(4, 'ear', 'quiz ' + kind); });
+}
+
+/* ---------------- NOTEBOOK ---------------- */
+function vWrite(V) {
+  const pending = pendingWrite;
+  const prompt = WRITING_PROMPTS[dayNum(today()) % WRITING_PROMPTS.length];
+  V.innerHTML = `<h1>Song notebook</h1>
+  <div class="grid"><div><div class="card"><div class="row" style="justify-content:space-between"><b>Today's object: ${esc(prompt)}</b><span class="big" id="tm">${pending ? pending.min : 10}:00</span></div>
+  <p class="small mute">Write for the whole timer using all seven senses: sight, sound, smell, taste, touch, body movement, and inner feeling. Don't edit; keep the pen moving.</p>
+  <input type="text" id="ttl" placeholder="Title or idea" style="width:100%;margin-bottom:8px" aria-label="Title">
+  <textarea id="tx" placeholder="Start writing…" aria-label="Notebook text"></textarea>
+  <div class="row" style="margin-top:8px"><button class="pri" id="tgo">Start timer</button><button class="sec" id="sv">Save entry</button><span id="msg" class="small mute"></span></div></div></div>
+  <div class="card"><h3>Saved entries</h3><div id="ents"></div></div></div>`;
+  let secs = (pending ? pending.min : 10) * 60, timer = 0, started = 0;
+  const show = () => { $('#tm') && ($('#tm').textContent = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0')); };
+  $('#tgo').onclick = () => {
+    if (timer) { clearInterval(timer); timer = 0; $('#tgo').textContent = 'Resume'; return; }
+    started = started || Date.now(); $('#tgo').textContent = 'Pause';
+    timer = setInterval(() => { secs--; show(); if (secs <= 0) { clearInterval(timer); timer = 0; AE.chord([60, 64, 67, 72], 0, 1.5); $('#msg').textContent = 'Time. Save your entry.'; if (pending) { pending.pass(null); pendingWrite = null; $('#msg').textContent = 'Time. Lesson passed. Save your entry.'; } } }, 1000);
+  };
+  cleanup.push(() => clearInterval(timer));
+  const list = () => { $('#ents').innerHTML = S.notes.length ? S.notes.slice().reverse().map((n, i) => `<details><summary><b>${esc(n.title || n.prompt)}</b>&nbsp;<span class="small mute">${esc(n.d)}</span></summary><p style="white-space:pre-wrap">${esc(n.text)}</p><button data-del="${S.notes.length - 1 - i}">Delete</button></details>`).join('') : '<p class="mute small">No entries yet. Your first one is ten minutes away.</p>'; $('#ents').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { S.notes.splice(+b.dataset.del, 1); save(); list(); }); };
+  list();
+  $('#sv').onclick = () => {
+    const text = $('#tx').value.trim(); if (!text) { $('#msg').textContent = 'Write something first.'; return; }
+    S.notes.push({ d: today(), prompt, title: $('#ttl').value.trim(), text });
+    logPractice(started ? (Date.now() - started) / 60000 : 5, 'song', 'notebook');
+    save(); $('#tx').value = ''; $('#ttl').value = ''; $('#msg').textContent = 'Saved.'; list();
+  };
+}
+
+/* ---------------- PROGRESS ---------------- */
+function vProgress(V) {
+  const totMin = Math.round(S.log.reduce((a, l) => a + l.min, 0));
+  const passed = Object.keys(S.done).length, all = C.reduce((a, t) => a + t.lessons.length, 0);
+  const t0 = dayNum(today());
+  const days = Array.from({ length: 28 }, (_, i) => { const k = t0 - 27 + i; return S.log.filter(l => dayNum(l.d) === k).reduce((a, l) => a + l.min, 0); });
+  const mx = Math.max(10, ...days);
+  const rh = S.rhythm.slice(-30);
+  const qa = ['interval', 'chord', 'degree'].map(k => { const q = S.quiz[k] || { r: 0, t: 0 }; return [k, q.t ? Math.round(100 * q.r / q.t) : 0, q.t]; });
+  V.innerHTML = `<h1>Progress</h1>
+  <div class="kpis"><div class="kpi"><b>${streak()}</b>day streak</div><div class="kpi"><b>${weekMin()}</b>minutes this week</div><div class="kpi"><b>${totMin}</b>minutes total</div><div class="kpi"><b>${passed}/${all}</b>lessons passed</div></div>
+  <div class="grid" style="margin-top:16px">
+    <div class="card"><h3>Practice minutes, last 28 days</h3><div class="hist">${days.map(d => `<i style="height:${Math.round(100 * d / mx)}%" title="${Math.round(d)} min"></i>`).join('')}</div></div>
+    <div class="card"><h3>Paths</h3>${C.map(t => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${t.name}</span><span class="small mute">${trackPct(t)}%</span></div><div class="bar"><i style="width:${trackPct(t)}%;background:${t.color}"></i></div></div>`).join('')}</div>
+    <div class="card"><h3>Rhythm scores</h3>${rh.length ? `<div class="hist">${rh.map(r => `<i style="height:${r.score}%" title="${r.score} at ${r.bpm} bpm"></i>`).join('')}</div><p class="small mute">Last ${rh.length} runs. Latest ${rh[rh.length - 1].score} at ${rh[rh.length - 1].bpm} bpm.</p>` : '<p class="small mute">No rhythm runs yet. Try Listen, then Metronome and rhythm.</p>'}</div>
+    <div class="card"><h3>Ear accuracy</h3>${qa.map(([k, p, n]) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${({ interval: 'Intervals', chord: 'Chords', degree: 'Scale degrees' })[k]}</span><span class="small mute">${p}% of ${n}</span></div><div class="bar"><i style="width:${p}%;background:var(--acc2)"></i></div></div>`).join('')}</div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>Back up or move your progress</h3><p class="small">Progress is saved in this browser only. To move it to your phone or another computer, copy the backup code here and paste it there.</p>
+  <div class="row"><button id="cp">Copy backup code</button><button id="rs">Restore from code</button><a href="#sources">Sources and method</a></div><textarea id="bk" style="min-height:90px;margin-top:8px;display:none" aria-label="Backup code"></textarea><span id="bm" class="small mute"></span></div>`;
+  $('#cp').onclick = async () => { const s = JSON.stringify(S); try { await navigator.clipboard.writeText(s); $('#bm').textContent = 'Copied.'; } catch (e) { $('#bk').style.display = 'block'; $('#bk').value = s; $('#bk').select(); $('#bm').textContent = 'Select all and copy this text.'; } };
+  $('#rs').onclick = () => {
+    const bk = $('#bk');
+    if (bk.style.display !== 'block' || !bk.value.trim()) { bk.style.display = 'block'; bk.value = ''; bk.placeholder = 'Paste your backup code, then press Restore again'; bk.focus(); return; }
+    try { const d = JSON.parse(bk.value); if (!d || typeof d !== 'object' || !d.done) throw 0; S = Object.assign(blank(), d); save(); route(); } catch (e) { $('#bm').textContent = 'That code didn\'t work. Copy it again in full.'; }
+  };
+}
+function vSources(V) {
+  V.innerHTML = `<a href="#progress">Progress</a><h1 style="margin-top:8px">Why the app teaches this way</h1>
+  <p>The method combines graded syllabi used by conservatory exam boards with findings from music-practice research. Summary of what it does and why:</p>
+  <ul><li><b>Deliberate practice.</b> Each block has one goal, a slow tempo, and immediate feedback from the listening checks.</li><li><b>Interleaving.</b> The daily plan mixes instruments and skills instead of one long block on one thing.</li><li><b>Graded order.</b> Lessons go from Foundation to Advanced in roughly the order of exam-board grades.</li><li><b>Ear first.</b> Sing before you play, and connect every theory idea to sound.</li><li><b>Daily writing.</b> Songwriting is built from a regular writing habit and craft tools like prosody.</li></ul>
+  <ol class="src">${SOURCES.map(s => `<li><a href="${esc(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a><br><span class="small">${esc(s.why)}</span></li>`).join('')}</ol>
+  <p class="small mute">This app is a practice coach, not a substitute for occasional lessons with a qualified teacher, who can see your posture and technique.</p>`;
+}
+
+/* ---------------- boot ---------------- */
+if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => { }); }
+route();
+}

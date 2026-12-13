@@ -38,7 +38,7 @@ const ICONS = {
   write: '<path d="M4 20h4L19 9l-4-4L4 16v4z" />',
   progress: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2" />'
 };
-const TABS = [['today', 'Today'], ['listen', 'Listen'], ['learn', 'Lessons'], ['ear', 'Ear'], ['write', 'Notebook'], ['progress', 'Progress']];
+const TABS = [['today', 'Today'], ['listen', 'Listen'], ['learn', 'Lessons'], ['ear', 'Train'], ['write', 'Notebook'], ['progress', 'Progress']];
 function renderTabs(cur) {
   $('#tabs').innerHTML = TABS.map(([k, n]) => `<a href="#${k}" class="${cur === k ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>${n}</a>`).join('');
 }
@@ -81,7 +81,8 @@ function buildPlan() {
     { k: 'warm', title: 'Warm up and tune', min: share(0.1), body: 'Tune with the Tuner, then 2 minutes of slow scales or rudiments. Loosen hands, shoulders and voice.', go: '#listen' },
     { k: 'focus', title: 'Focus: ' + nextLesson(T(inst)).title, sub: T(inst).name, min: share(0.35), body: 'Deliberate practice: one clear goal, slow tempo, fix mistakes as they happen. Pass the listening check to complete it.', go: '#lesson-' + nextLesson(T(inst)).id, color: T(inst).color },
     { k: 'ear', title: 'Ear training', min: share(0.15), body: 'Mixed intervals, chords and scale degrees. Sing each answer before you click.', go: '#ear', color: '#0f6f78' },
-    { k: 'theory', title: 'Theory: ' + nextLesson(T('theory')).title, min: share(0.15), body: 'Learn it, then apply it on your instrument right away.', go: '#lesson-' + nextLesson(T('theory')).id, color: '#e8452c' },
+    (d % 2 ? { k: 'theory', title: 'Reading: ' + nextLesson(T('read')).title, min: share(0.15), body: 'Then a round of the note or rhythm reading drill. Reading a little every day builds fluency.', go: '#lesson-' + nextLesson(T('read')).id, color: T('read').color }
+      : { k: 'theory', title: 'Theory: ' + nextLesson(T('theory')).title, min: share(0.15), body: 'Learn it, then apply it on your instrument right away.', go: '#lesson-' + nextLesson(T('theory')).id, color: '#e8452c' }),
     { k: 'mix', title: 'Review on ' + T(inst2).name, sub: 'interleaved review', min: share(0.1), body: 'Switch instrument and replay something you already passed. Switching keeps skills flexible.', go: '#track-' + inst2, color: T(inst2).color },
     { k: 'song', title: 'Songwriting', min: share(0.15), body: 'Object writing or work on your current song. Finish ideas, even rough ones.', go: '#write', color: '#5b6b16' }
   ];
@@ -103,7 +104,7 @@ function vToday(V) {
       <div class="row"><a href="${p.go}"><button>Open</button></a><button data-k="${p.k}" data-m="${p.min}" class="${S.plan.done.includes(p.k) ? '' : 'sec'}">${S.plan.done.includes(p.k) ? 'Undo' : 'Done'}</button></div>
     </div>`).join('')}</div>
   <div class="grid" style="margin-top:20px">
-    <div class="card"><h3>Your instruments this rotation</h3><p class="small mute">The focus block rotates through these day by day.</p><div class="row">${C.filter(t => !['theory', 'ear', 'song'].includes(t.id)).map(t => `<label class="row small"><input type="checkbox" data-f="${t.id}" ${S.settings.focus.includes(t.id) ? 'checked' : ''}> ${t.name}</label>`).join('')}</div></div>
+    <div class="card"><h3>Your instruments this rotation</h3><p class="small mute">The focus block rotates through these day by day.</p><div class="row">${C.filter(t => !['theory', 'ear', 'song', 'read'].includes(t.id)).map(t => `<label class="row small"><input type="checkbox" data-f="${t.id}" ${S.settings.focus.includes(t.id) ? 'checked' : ''}> ${t.name}</label>`).join('')}</div></div>
     <div class="card"><h3>How your teacher works</h3><p class="small">Every block has one goal. Practise slowly enough to be correct, let the app check you, then speed up. Short daily sessions you keep up beat long ones you skip.</p><a href="#sources">Why this method</a></div>
   </div>`;
   $('#len').onchange = e => { S.plan.len = +e.target.value; save(); vToday(V); };
@@ -294,14 +295,19 @@ function vLesson(V, id) {
   const f = findLesson(id); if (!f) return vLearn(V);
   const { t, l } = f, i = t.lessons.indexOf(l), nx = t.lessons[i + 1];
   V.innerHTML = `<a href="#track-${t.id}">${t.name}</a> <span class="pill">${l.level}</span>
-  <h1 style="margin-top:8px">${esc(l.title)}</h1><p><b>Goal:</b> ${esc(l.goal)}</p>
-  <div class="grid"><div>${l.body.map(p => `<p>${esc(p)}</p>`).join('')}<h3>Practice routine</h3><ol>${l.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><p class="small"><b>Teacher's tip:</b> ${esc(l.tip)}</p></div>
-  <div class="card"><h3>Check: ${esc(l.check.label)}</h3><div id="chk"></div></div></div>
+  <h1 style="margin-top:8px">${esc(l.title)}</h1>${l.one ? `<p class="one">${esc(l.one)}</p>` : ''}<p><b>Goal:</b> ${esc(l.goal)}</p>
+  <div class="grid"><div>${l.body.map(p => `<p>${esc(p)}</p>`).join('')}${(l.fig || []).map(figure).join('')}
+  ${l.use ? `<h3>Use it today</h3><ul>${l.use.map(u => `<li>${esc(u)}</li>`).join('')}</ul>` : ''}
+  <h3>Practice routine</h3><ol>${l.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><p class="small"><b>Teacher's tip:</b> ${esc(l.tip)}</p>
+  ${l.watch ? `<p class="small"><b>Watch:</b> <a href="${esc(l.watch.u)}" target="_blank" rel="noopener">${esc(l.watch.t)}</a></p>` : ''}</div>
+  <div>${l.ws ? `<div class="card" style="margin-bottom:16px"><h3>Worksheet</h3><div id="ws"></div></div>` : ''}<div class="card"><h3>Check: ${esc(l.check.label)}</h3><div id="chk"></div></div></div></div>
   <div class="row" style="margin-top:16px">${S.done[l.id] ? `<span class="pill" style="background:var(--good);color:#fff">Passed ${esc(S.done[l.id].d)}</span>` : ''}<button id="mark">${S.done[l.id] ? 'Mark not done' : 'Mark done without check'}</button>${nx ? `<a href="#lesson-${nx.id}"><button>Next: ${esc(nx.title)}</button></a>` : ''}</div>`;
+  if (l.ws) worksheet($('#ws'), l.ws);
+  bindFigs(V);
   $('#mark').onclick = () => { if (S.done[l.id]) delete S.done[l.id]; else S.done[l.id] = { d: today(), score: null }; save(); vLesson(V, id); };
   const pass = (score) => { S.done[l.id] = { d: today(), score }; logPractice(5, t.id, l.id); save(); };
   const box = $('#chk');
-  ({ notes: chkNotes, chord: chkChords, rhythm: chkRhythm, sing: chkSing, quiz: chkQuiz, write: chkWrite }[l.check.type])(box, l.check, pass, () => vLesson(V, id));
+  ({ notes: chkNotes, chord: chkChords, rhythm: chkRhythm, sing: chkSing, quiz: chkQuiz, write: chkWrite, read: chkRead }[l.check.type])(box, l.check, pass, () => vLesson(V, id));
 }
 function passMsg(box, txt, redo) {
   box.insertAdjacentHTML('beforeend', `<div class="coach" style="border-color:var(--good);margin-top:12px"><b>Passed.</b> ${txt}</div><button id="redo" style="margin-top:8px">Try again</button>`);
@@ -479,11 +485,188 @@ function quiz(box, kind, total, done) {
 }
 function vEar(V, kind) {
   kind = kind || 'interval';
+  const reading = kind === 'notes' || kind === 'rhythm';
   const st = S.quiz[kind] || { r: 0, t: 0 };
-  V.innerHTML = `<h1>Ear trainer</h1><p class="mute">Hear it, sing it, name it. New answer options unlock as you get more right.</p>
-  <div class="row" style="margin-bottom:12px">${[['interval', 'Intervals'], ['chord', 'Chord qualities'], ['degree', 'Scale degrees']].map(([k, n]) => `<a href="#ear-${k}"><button class="${k === kind ? 'sec' : ''}">${n}</button></a>`).join('')}</div>
-  <div class="grid"><div class="card" id="qz"></div><div class="card"><h3>All-time accuracy</h3><div class="big">${st.t ? Math.round(100 * st.r / st.t) : 0}%</div><p class="small mute">${st.r} right of ${st.t}</p><p class="small">${kind === 'degree' ? 'You hear a I-IV-V-I cadence to set the key, then one note. Name its scale degree.' : kind === 'chord' ? 'Listen for colour: bright, dark, tense or bluesy.' : 'Mostly ascending; about one in four are played together.'}</p></div></div>`;
-  quiz($('#qz'), kind, 20, r => { logPractice(4, 'ear', 'quiz ' + kind); });
+  V.innerHTML = `<h1>Training</h1><p class="mute">Ear training and reading drills. Short daily rounds work better than long sessions once a week.</p>
+  <div class="row" style="margin-bottom:12px">${[['interval', 'Intervals'], ['chord', 'Chord qualities'], ['degree', 'Scale degrees'], ['notes', 'Note reading'], ['rhythm', 'Rhythm reading']].map(([k, n]) => `<a href="#ear-${k}"><button class="${k === kind ? 'sec' : ''}">${n}</button></a>`).join('')}</div>
+  <div class="grid"><div class="card" id="qz"></div><div class="card"><h3>All-time accuracy</h3><div class="big">${kind === 'rhythm' ? (st.t ? Math.round(st.r / st.t) : 0) : st.t ? Math.round(100 * st.r / st.t) : 0}%</div><p class="small mute">${kind === 'rhythm' ? `average score over ${st.t} bars` : `${st.r} right of ${st.t}`}${kind === 'notes' && st.ms ? ` · average ${(st.ms / 1000).toFixed(1)} s per note` : ''}</p><p class="small">${({ degree: 'You hear a I-IV-V-I cadence to set the key, then one note. Name its scale degree.', chord: 'Listen for colour: bright, dark, tense or bluesy.', interval: 'Mostly ascending; about one in four are played together.', notes: 'A note appears on the staff. Name it by tapping, or play or sing it and the app listens. Aim for under 2 seconds per note before moving up a level.', rhythm: 'One bar appears. After a one-bar count-in, clap or tap the rhythm while the click plays. Use speakers, not Bluetooth headphones.' })[kind]}</p></div></div>`;
+  if (kind === 'notes') readNotes($('#qz'), { clef: 'treble', level: 1 }, 20, () => logPractice(4, 'read', 'note reading'));
+  else if (kind === 'rhythm') readRhythm($('#qz'), { level: 1 }, 4, () => logPractice(3, 'read', 'rhythm reading'));
+  else quiz($('#qz'), kind, 20, r => { logPractice(4, 'ear', 'quiz ' + kind); });
+}
+
+/* ---------------- READING ---------------- */
+function figure(f) {
+  if (f.kbd) {
+    const k = Theory.kbdFor(f.kbd.notes, f.kbd.labels, f.kbd.start || 60, f.kbd.steps);
+    return `<figure class="fig">${k.svg}<div class="row" style="margin-top:8px"><button data-play="${k.midis.join(',')}">Hear it</button>${k.midis.length > 2 ? `<button data-play="${k.midis.join(',')}" data-tog="1">Together</button>` : ''}<span class="small mute">Tap any key to hear it.</span></div>${f.cap ? `<figcaption class="small mute">${esc(f.cap)}</figcaption>` : ''}</figure>`;
+  }
+  const body = f.staff ? Staff.staff(f.staff) : f.drumKey ? Staff.drumKey() : f.tab ? Staff.tab(f.tab) : f.rhythm ? Staff.rhythm(f.rhythm) : '';
+  return `<figure class="fig">${body}${f.cap ? `<figcaption class="small mute">${esc(f.cap)}</figcaption>` : ''}</figure>`;
+}
+function bindFigs(root) {
+  root.querySelectorAll('[data-play]').forEach(b => b.onclick = () => { const ms = b.dataset.play.split(',').map(Number); if (b.dataset.tog) AE.chord(ms, 0, 1.6); else { AE.arp(ms, 0.4, 0.7); if (ms.length > 2) AE.chord(ms, ms.length * 0.4 + 0.2, 1.4); } });
+  root.querySelectorAll('svg.kbd g[data-midi]').forEach(g => g.onclick = () => AE.tone(+g.dataset.midi, 0, 0.9));
+}
+function worksheet(box, kind) {
+  const st = S.quiz['ws-' + kind] || (S.quiz['ws-' + kind] = { r: 0, t: 0 });
+  let qs = Theory.worksheet(kind, 8), i = 0, right = 0;
+  const draw = () => {
+    if (i >= qs.length) { box.innerHTML = `<p><b>${right}/${qs.length}</b> ${right >= 7 ? 'Great. You know this.' : right >= 5 ? 'Nearly there. Look at the keyboard picture again and retry.' : 'Read the lesson again, then retry. Mistakes now save time later.'}</p><button id="wsa">New worksheet</button>`; $('#wsa').onclick = () => { qs = Theory.worksheet(kind, 8); i = 0; right = 0; draw(); }; return; }
+    const q = qs[i];
+    box.innerHTML = `<p class="small mute">Question ${i + 1} of ${qs.length}</p><p><b>${esc(q.q)}</b></p><div class="row">${q.opts.map((o, k) => `<button class="ans" data-k="${k}">${esc(o)}</button>`).join('')}</div><p id="wsf" class="small" style="min-height:24px"></p>`;
+    box.querySelectorAll('.ans').forEach(b => b.onclick = () => {
+      if (box.dataset.lock) return; box.dataset.lock = 1;
+      const ok = q.opts[+b.dataset.k] === q.a; st.t++; if (ok) { st.r++; right++; } save();
+      b.style.background = ok ? 'var(--good)' : 'var(--acc)'; b.style.color = '#fff';
+      $('#wsf').innerHTML = ok ? '<span class="ok">Right.</span>' : `<span class="off">Answer: ${esc(q.a)}</span>`;
+      setTimeout(() => { delete box.dataset.lock; i++; draw(); }, ok ? 700 : 1800);
+    });
+  };
+  draw();
+}
+const PCN = ['C', 'C♯/D♭', 'D', 'D♯/E♭', 'E', 'F', 'F♯/G♭', 'G', 'G♯/A♭', 'A', 'A♯/B♭', 'B'];
+const RANGE = { treble: { 1: [30, 38], 2: [26, 42], 3: [27, 41] }, bass: { 1: [18, 26], 2: [14, 30], 3: [15, 29] } };
+function makeNote(clef, level, prev) {
+  const [lo, hi] = RANGE[clef][level];
+  let step; do { step = lo + Math.floor(Math.random() * (hi - lo + 1)); } while (step === prev);
+  let n = Staff.LET[step % 7] + Math.floor(step / 7), key = 0;
+  if (level === 3) {
+    const r = Math.random();
+    if (r < 0.5) key = [-4, -3, -2, -1, 1, 2, 3, 4][Math.floor(Math.random() * 8)];
+    else if (r < 0.8) n = n[0] + (Math.random() < 0.5 ? '#' : 'b') + n.slice(1);
+  }
+  return { n, key, step, clef, midi: Staff.toMidi(n, key) };
+}
+function readNotes(box, opts, total, done) {
+  const st = S.quiz.notes || (S.quiz.notes = { r: 0, t: 0, ms: 0 });
+  let clef = opts.clef, level = opts.level, input = 'tap', n = 0, right = 0, q = null, t0 = 0, times = [], off = null, locked = false;
+  box.innerHTML = `<div class="row small"><label>Clef <select id="rc">${['treble', 'bass', 'grand'].map(c => `<option ${c === clef ? 'selected' : ''} value="${c}">${c === 'grand' ? 'Both (grand staff)' : c[0].toUpperCase() + c.slice(1)}</option>`).join('')}</select></label>
+  <label>Level <select id="rl">${[[1, '1: on the staff'], [2, '2: ledger lines'], [3, '3: keys and accidentals']].map(([v, t]) => `<option value="${v}" ${v === level ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  <label>Answer by <select id="ri"><option value="tap">Tapping the name</option><option value="play">Playing or singing it</option></select></label></div>
+  <div id="rs" style="margin:12px 0;min-height:150px;display:grid;place-items:center"></div>
+  <div class="row" id="rb"></div>
+  <div class="coach" id="qf" style="margin-top:12px">Press start. Answer as fast as you can while staying accurate.</div>
+  <div class="row" style="margin-top:10px" id="mic"><button class="pri" id="qs">Start</button><span id="qn" class="small mute"></span></div>`;
+  if (opts.fixed) { $('#rc').disabled = $('#rl').disabled = true; }
+  const buttons = () => { $('#rb').innerHTML = (level === 3 ? PCN.map((t, i) => [i, t]) : [0, 2, 4, 5, 7, 9, 11].map(i => [i, PCN[i]])).map(([v, t]) => `<button class="ans" data-v="${v}" style="min-width:64px">${t}</button>`).join(''); $('#rb').style.display = input === 'tap' ? 'flex' : 'none'; bind(); };
+  const show = () => { $('#rs').innerHTML = Staff.staff({ clef: q.clef, key: q.key, notes: [q.n], stems: false }); };
+  function next() {
+    if (n >= total) return finish();
+    const c = clef === 'grand' ? (Math.random() < 0.5 ? 'treble' : 'bass') : clef;
+    q = makeNote(c, level, q && q.step); n++; locked = false;
+    $('#qn').textContent = `Note ${n} of ${total}`; show(); t0 = performance.now();
+  }
+  function answer(pc, heardName) {
+    if (!q || locked) return; locked = true;
+    const ms = performance.now() - t0, want = ((q.midi % 12) + 12) % 12, ok = pc === want;
+    st.t++; if (ok) { st.r++; right++; times.push(ms); st.ms = st.ms ? st.ms * 0.9 + ms * 0.1 : ms; } save();
+    const keyNote = q.key ? ` The key signature (${Staff.KEY_NAMES[q.key][0]}) makes it ${PCN[want]}.` : '';
+    $('#qf').innerHTML = ok ? `<span class="ok">${PCN[want]}, ${(ms / 1000).toFixed(1)} s.</span>` : `<span class="off">That was ${PCN[want]}${heardName ? `; I heard ${esc(heardName)}` : ''}.</span>${keyNote}`;
+    if (ok && q) AE.busyUntil = AE.getCtx().currentTime + 0.3;
+    setTimeout(next, ok ? 600 : 2200);
+  }
+  function finish() {
+    if (off) { off(); off = null; }
+    const avg = times.length ? times.reduce((a, b) => a + b, 0) / times.length / 1000 : 0;
+    let tip = right / total >= 0.9 && avg < 2.5 ? (level < 3 ? ' Ready for the next level.' : ' Excellent. Try "Playing or singing it" mode.') : right / total < 0.7 ? ' Stay on this level and say the names out loud.' : ' Keep going at this level until you get 18+ in under 2.5 s each.';
+    $('#qf').innerHTML = `<b>${right}/${total}</b> correct, average ${avg.toFixed(1)} s per note.${tip}`;
+    $('#mic').innerHTML = '<button class="pri" id="qs">Go again</button>'; $('#qs').onclick = start;
+    done && done(right, total);
+  }
+  function bind() { box.querySelectorAll('.ans').forEach(b => b.onclick = () => answer(+b.dataset.v)); }
+  async function start() {
+    clef = $('#rc').value; level = +$('#rl').value; input = $('#ri').value; n = 0; right = 0; times = []; q = null;
+    buttons();
+    if (input === 'play') {
+      if (!await needMic($('#mic'))) return;
+      let stab = { m: null, k: 0 };
+      off = AE.on(({ pitch }) => {
+        if (!q || locked || !pitch || pitch.clarity < 0.85) { stab.k = 0; return; }
+        stab = stab.m === pitch.near ? { m: pitch.near, k: stab.k + 1 } : { m: pitch.near, k: 1 };
+        if (stab.k === 4) answer(((pitch.near % 12) + 12) % 12, pitch.name);
+      });
+      cleanup.push(() => off && off());
+    }
+    $('#mic').innerHTML = '<span id="qn" class="small mute"></span>';
+    $('#qf').textContent = input === 'play' ? 'Play or sing each note. Any octave counts.' : 'Tap the note name.';
+    next();
+  }
+  $('#ri').onchange = e => { input = e.target.value; };
+  $('#qs').onclick = start;
+}
+
+const RCHUNKS = { 1: [['q'], ['q'], ['h'], ['qr']], 2: [['q'], ['e', 'e'], ['e', 'e'], ['h'], ['qr'], ['dh'], ['hr']], 3: [['e', 'e'], ['s', 's', 's', 's'], ['dq', 'e'], ['er', 'e'], ['e', 's', 's'], ['q'], ['qr']] };
+function makeBar(level) {
+  for (; ;) {
+    const items = []; let beats = 0;
+    while (beats < 4) {
+      const pool = RCHUNKS[level].filter(c => c.reduce((a, x) => a + Staff.RLEN[x], 0) <= 4 - beats);
+      const c = pool[Math.floor(Math.random() * pool.length)];
+      items.push(...c); beats += c.reduce((a, x) => a + Staff.RLEN[x], 0);
+    }
+    if (items.some(x => !x.endsWith('r'))) return items;
+  }
+}
+function readRhythm(box, opts, bars, done) {
+  const st = S.quiz.rhythm || (S.quiz.rhythm = { r: 0, t: 0 });
+  let level = opts.level, bpm = level === 3 ? 60 : 70, bar = 0, scores = [], items = null, off = null;
+  const M = AE.metro;
+  box.innerHTML = `<div class="row small"><label>Level <select id="rl">${[[1, '1: quarters, halves, rests'], [2, '2: eighths, dotted halves'], [3, '3: sixteenths, dotted quarters']].map(([v, t]) => `<option value="${v}" ${v === level ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  <label>Tempo <select id="rt">${[50, 60, 70, 80, 90, 100].map(b => `<option ${b === bpm ? 'selected' : ''}>${b}</option>`).join('')}</select></label></div>
+  <div id="rs" style="margin:12px 0"></div><div class="beats" id="bd"></div>
+  <div class="coach" id="qf" style="margin-top:12px">Press start. You get one bar of clicks, then clap the bar shown.</div>
+  <div class="row" style="margin-top:10px" id="mic"><button class="pri" id="qs">Start</button><button id="hr">Hear it</button></div>`;
+  if (opts.fixed) $('#rl').disabled = true;
+  const newBar = () => { items = makeBar(level); $('#rs').innerHTML = Staff.rhythm(items); };
+  newBar();
+  $('#hr').onclick = () => { let t = 0; const sp = 60 / (+$('#rt').value); items.forEach(it => { if (!it.endsWith('r')) AE.tone(72, t, Math.min(0.3, Staff.RLEN[it] * sp), 'triangle', 0.25); t += Staff.RLEN[it] * sp; }); };
+  function play() {
+    const onsets = []; off = AE.onOnset(t => onsets.push(t));
+    const sp = 60 / bpm;
+    $('#qf').textContent = 'Count-in…';
+    M.onBeat = k => {
+      if (k < 4) { $('#qf').textContent = 'Count-in ' + (k + 1); return; }
+      if (k === 4) $('#qf').textContent = 'Clap!';
+      if (k === 9) {
+        M.stop(); off(); off = null;
+        const start = M.beats[4]; let t = 0; const expect = [];
+        items.forEach(it => { if (!it.endsWith('r')) expect.push(start + t * sp); t += Staff.RLEN[it]; });
+        const minGap = Math.min(...items.map(it => Staff.RLEN[it])) * sp * 1000;
+        const r = DSP.scoreRhythm(onsets.filter(o => o > start - 0.25 && o < start + 4 * sp + 0.2), expect, Math.min(150, minGap / 2));
+        scores.push(r.score); st.t++; st.r += r.score; save();
+        $('#bd').innerHTML = r.errs.map(e => `<i class="${e === null ? 'miss' : e < -25 ? 'early' : e > 25 ? 'late' : 'on'}"></i>`).join('');
+        $('#qf').innerHTML = `Bar ${bar} of ${bars}: <b>${r.score}/100</b>.` + (r.missed ? ` ${r.missed} note${r.missed > 1 ? 's' : ''} missed.` : '') + (r.extra ? ` ${r.extra} extra clap${r.extra > 1 ? 's' : ''} (check rests and held notes).` : '') + (r.mean < -20 ? ' Rushing.' : r.mean > 20 ? ' Dragging.' : '');
+        setTimeout(nextBar, 1800);
+      }
+    };
+    M.start({ bpm, beatsPerBar: 4, sub: 1 });
+  }
+  function nextBar() {
+    if (bar >= bars) {
+      const avg = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+      $('#qf').innerHTML = `<b>Average ${avg}/100</b> over ${bars} bars.` + (avg >= 85 ? ' Move up a level or tempo.' : avg < 60 ? ' Slow the tempo and count out loud.' : '');
+      $('#mic').innerHTML = '<button class="pri" id="qs">Go again</button>'; $('#qs').onclick = begin;
+      done && done(avg);
+      return;
+    }
+    bar++; newBar(); $('#bd').innerHTML = ''; play();
+  }
+  async function begin() {
+    if (!await needMic($('#mic'))) return;
+    level = +$('#rl').value; bpm = +$('#rt').value; bar = 0; scores = [];
+    $('#mic').innerHTML = '';
+    cleanup.push(() => { M.stop(); off && off(); });
+    nextBar();
+  }
+  $('#qs').onclick = begin;
+  $('#rl').onchange = e => { level = +e.target.value; newBar(); };
+}
+function chkRead(box, ck, pass, redo) {
+  if (ck.mode === 'notes') readNotes(box, { clef: ck.clef, level: ck.level, fixed: true }, 20, (r, t) => {
+    if (r >= 16) { pass(r * 5); passMsg(box, `${r}/20.`, redo); }
+  });
+  else readRhythm(box, { level: ck.level, fixed: true }, 4, avg => { if (avg >= 75) { pass(avg); passMsg(box, `Average ${avg}.`, redo); } });
 }
 
 /* ---------------- NOTEBOOK ---------------- */
@@ -523,14 +706,14 @@ function vProgress(V) {
   const days = Array.from({ length: 28 }, (_, i) => { const k = t0 - 27 + i; return S.log.filter(l => dayNum(l.d) === k).reduce((a, l) => a + l.min, 0); });
   const mx = Math.max(10, ...days);
   const rh = S.rhythm.slice(-30);
-  const qa = ['interval', 'chord', 'degree'].map(k => { const q = S.quiz[k] || { r: 0, t: 0 }; return [k, q.t ? Math.round(100 * q.r / q.t) : 0, q.t]; });
+  const qa = ['interval', 'chord', 'degree', 'notes', 'rhythm'].map(k => { const q = S.quiz[k] || { r: 0, t: 0 }; return [k, q.t ? Math.round(k === 'rhythm' ? q.r / q.t : 100 * q.r / q.t) : 0, q.t]; });
   V.innerHTML = `<h1>Progress</h1>
   <div class="kpis"><div class="kpi"><b>${streak()}</b>day streak</div><div class="kpi"><b>${weekMin()}</b>minutes this week</div><div class="kpi"><b>${totMin}</b>minutes total</div><div class="kpi"><b>${passed}/${all}</b>lessons passed</div></div>
   <div class="grid" style="margin-top:16px">
     <div class="card"><h3>Practice minutes, last 28 days</h3><div class="hist">${days.map(d => `<i style="height:${Math.round(100 * d / mx)}%" title="${Math.round(d)} min"></i>`).join('')}</div></div>
     <div class="card"><h3>Paths</h3>${C.map(t => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${t.name}</span><span class="small mute">${trackPct(t)}%</span></div><div class="bar"><i style="width:${trackPct(t)}%;background:${t.color}"></i></div></div>`).join('')}</div>
     <div class="card"><h3>Rhythm scores</h3>${rh.length ? `<div class="hist">${rh.map(r => `<i style="height:${r.score}%" title="${r.score} at ${r.bpm} bpm"></i>`).join('')}</div><p class="small mute">Last ${rh.length} runs. Latest ${rh[rh.length - 1].score} at ${rh[rh.length - 1].bpm} bpm.</p>` : '<p class="small mute">No rhythm runs yet. Try Listen, then Metronome and rhythm.</p>'}</div>
-    <div class="card"><h3>Ear accuracy</h3>${qa.map(([k, p, n]) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${({ interval: 'Intervals', chord: 'Chords', degree: 'Scale degrees' })[k]}</span><span class="small mute">${p}% of ${n}</span></div><div class="bar"><i style="width:${p}%;background:var(--acc2)"></i></div></div>`).join('')}</div>
+    <div class="card"><h3>Ear and reading accuracy</h3>${qa.map(([k, p, n]) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${({ interval: 'Intervals', chord: 'Chords', degree: 'Scale degrees', notes: 'Note reading', rhythm: 'Rhythm reading' })[k]}</span><span class="small mute">${p}% · ${n} ${k === 'rhythm' ? 'bars' : 'answers'}</span></div><div class="bar"><i style="width:${p}%;background:var(--acc2)"></i></div></div>`).join('')}</div>
   </div>
   <div class="card" style="margin-top:16px"><h3>Back up or move your progress</h3><p class="small">Progress is saved in this browser only. To move it to your phone or another computer, copy the backup code here and paste it there.</p>
   <div class="row"><button id="cp">Copy backup code</button><button id="rs">Restore from code</button><a href="#sources">Sources and method</a></div><textarea id="bk" style="min-height:90px;margin-top:8px;display:none" aria-label="Backup code"></textarea><span id="bm" class="small mute"></span></div>`;

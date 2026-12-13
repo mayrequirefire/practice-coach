@@ -15,8 +15,10 @@ Allow the microphone when asked. For rhythm scoring, use speakers rather than Bl
 |---|---|
 | Today | A daily plan built on deliberate practice and interleaving: warm-up, a focus lesson that rotates instruments, ear training, theory, an interleaved review on another instrument, songwriting. Session length 15–90 min. |
 | Listen | Chromatic and guitar tuner (McLeod Pitch Method, cents needle, A4 calibration); chord recogniser (major, minor, 7, maj7, m7, dim, sus2, sus4, power); metronome with tap tempo, subdivisions, gap bars, and timing scoring of your hits (early/late, rushing/dragging advice). |
-| Lessons | 42 graded lessons in 7 paths, Foundation to Advanced. Each has a goal, explanation, practice routine, tip and a check: the app listens for notes, chords, rhythm or sung pitch, or runs an ear quiz or a timed writing session. |
-| Ear | Intervals, chord qualities and scale degrees, with options unlocking as accuracy grows. |
+| Lessons | 51 graded lessons in 8 paths, Foundation to Advanced. Each has a goal, explanation, practice routine, tip and a check: the app listens for notes, chords, rhythm or sung pitch, or runs an ear quiz or a timed writing session. |
+| Theory | Practical, one idea per lesson in the order of Gracie Terzian's Easy Music Theory / Easy Chord Theory videos (linked from each lesson): clickable keyboard diagrams with half-step counts, "use it today" on guitar, piano and in songwriting, auto-generated worksheets with correct note spelling. |
+| Reading | Staff, treble and bass clef, ledger lines, key signatures, rhythm reading, drum notation, guitar tab. |
+| Train | Ear training (intervals, chord qualities, scale degrees) plus note-reading (tap or play/sing it, timed) and rhythm-reading (clap the bar, scored) drills. |
 | Notebook | Daily object-writing prompt, timer, saved entries. |
 | Progress | Streak, minutes, 28-day chart, path completion, rhythm and ear accuracy history, backup code to move progress between devices. |
 
@@ -38,6 +40,8 @@ Plain HTML, CSS and JavaScript, no build step.
 - `js/dsp.js` pitch, chroma, chord matching, rhythm scoring (pure functions, testable in Node)
 - `js/audio.js` microphone analysis, onset detection (low-passed so the metronome click is ignored), metronome scheduler, synth
 - `js/curriculum.js` lesson content and sources
+- `js/staff.js` notation drawing (staff, clefs, key signatures, drum notation, tab, rhythms)
+- `js/theory.js` note spelling, keyboard diagrams, worksheet generators
 - `js/app.js` screens and state
 - `sw.js`, `manifest.webmanifest` offline and install support
 

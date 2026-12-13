@@ -7,7 +7,7 @@ A personal music teacher that runs in any modern browser on PC, Mac, Android and
 - **Online:** the GitHub Pages link for this repository. On a phone, use the browser's "Add to Home Screen" to install it like an app. It works offline after the first visit.
 - **On your computer:** open a terminal in this folder and run `python3 -m http.server 8000`, then visit http://localhost:8000. (Browsers allow the microphone on `localhost` and `https` pages.)
 
-Allow the microphone when asked. For rhythm scoring, use speakers rather than Bluetooth headphones and run Calibrate once.
+Allow the microphone when asked. To use a MIDI keyboard or e-drums, plug it in and press **Connect MIDI** at the top (Chrome or Edge on Windows, Mac, Linux or Android; Safari and iPhone/iPad browsers don't support MIDI). Press it again to turn the app's own sound on or off. For rhythm scoring, use speakers rather than Bluetooth headphones and run Calibrate once.
 
 ## What it does (v1)
 

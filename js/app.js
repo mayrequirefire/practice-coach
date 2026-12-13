@@ -25,6 +25,20 @@ function streak() {
 }
 function weekMin() { const t = dayNum(today()); return Math.round(S.log.filter(l => t - dayNum(l.d) < 7).reduce((a, l) => a + l.min, 0)); }
 function header() { $('#hStreak').textContent = streak(); $('#hMin').textContent = weekMin(); }
+function midiUI() {
+  const b = $('#midiBtn'); if (!b) return;
+  if (!navigator.requestMIDIAccess) { b.title = 'This browser has no MIDI support. Use Chrome or Edge on a computer or Android.'; }
+  const set = names => { b.textContent = names.length ? 'MIDI: ' + names[0] : 'MIDI: no device'; b.classList.toggle('on', !!names.length); };
+  AE.midiStatus = set;
+  b.onclick = async () => {
+    if (AE.midiOn) { AE.midiSound = !AE.midiSound; S.settings.midiSound = AE.midiSound; save(); toast(AE.midiSound ? 'App plays sound for your MIDI notes' : 'App sound for MIDI off (use your keyboard\'s own sound)'); return; }
+    try { const n = await AE.startMidi(); set(n); S.settings.midi = true; save(); toast(n.length ? 'Connected: ' + n.join(', ') + '. Tap again to turn app sound ' + (AE.midiSound ? 'off' : 'on') + '.' : 'MIDI is on. Plug in or switch on your keyboard.'); }
+    catch (e) { toast(e.message === 'nomidi' ? 'This browser can\'t use MIDI. Use Chrome or Edge on a computer or Android (not Safari or iPhone).' : 'MIDI access was blocked. Allow MIDI for this site in your browser settings.'); }
+  };
+  AE.midiSound = S.settings.midiSound !== false;
+  if (S.settings.midi && navigator.requestMIDIAccess) AE.startMidi().then(set).catch(() => { });
+}
+function toast(msg) { let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); } t.textContent = msg; t.className = 'show'; clearTimeout(t._h); t._h = setTimeout(() => t.className = '', 4500); }
 const findLesson = id => { for (const t of C) for (const l of t.lessons) if (l.id === id) return { t, l }; return null; };
 const nextLesson = t => t.lessons.find(l => !S.done[l.id]) || t.lessons[t.lessons.length - 1];
 const trackPct = t => Math.round(100 * t.lessons.filter(l => S.done[l.id]).length / t.lessons.length);
@@ -63,6 +77,7 @@ window.addEventListener('hashchange', route);
 async function needMic(box) {
   try { await AE.startMic(); return true; }
   catch (e) {
+    if (AE.midiOn) return true; // MIDI keyboard can answer on its own
     box.innerHTML = `<div class="banner"><b>I can't hear you yet.</b> ${e && e.name === 'NotAllowedError' ? 'Microphone access was blocked. Allow the microphone for this site in your browser settings (the lock or camera icon in the address bar), then try again.' : 'This page can\'t use the microphone here. Open the app from its own web address, or from the copy on your computer, in Chrome, Edge, Safari or Firefox.'}</div>`;
     return false;
   }
@@ -171,7 +186,7 @@ function lTuner(box) {
 function lChords(box) {
   box.innerHTML = `<div class="grid"><div class="card tuner"><div class="small mute">Chord I hear</div><div class="note" id="cn">–</div><div id="cq" class="mute">Strum or play a chord and let it ring</div><div id="mic">${micButton()}</div></div>
   <div class="card"><h3>Notes in the sound</h3><div class="chroma" id="ch">${DSP.NOTE_NAMES.map(n => `<div style="height:2%"><span>${n}</span></div>`).join('')}</div><h3 style="margin-top:36px">Recent chords</h3><div class="chips" id="hist"></div></div></div>
-  <p class="small mute" style="margin-top:12px">Works best with clean, ringing chords on guitar or piano in a quiet room. It knows major, minor, 7, maj7, m7, dim, sus2, sus4 and power chords.</p>`;
+  <p class="small mute" style="margin-top:12px">Works best with clean, ringing chords on guitar or piano in a quiet room. It knows major, minor, 7, maj7, m7, dim, sus2, sus4 and power chords. With a MIDI keyboard connected (button at the top), it reads your keys directly.</p>`;
   let stable = { s: '', n: 0 }, hist = [];
   $('[data-mic]').onclick = async () => {
     if (!await needMic($('#mic'))) return;
@@ -460,6 +475,7 @@ function quiz(box, kind, total, done) {
     else { const k = q.root; [[0, 4, 7], [5, 9, 12], [7, 11, 14], [0, 4, 7]].forEach((c, i) => AE.chord(c.map(x => k + x), i * 0.55, 0.6)); AE.tone(k + MAJ[q.a] + 12, 2.6, 1.2); }
   }
   function next() {
+    if (!box.isConnected) return;
     if (n >= total) { box.querySelector('.ans-row').innerHTML = ''; done && done(right); $('#qf').innerHTML = `<b>${right}/${total}</b> this round.`; return; }
     const p = pool();
     q = { a: p[Math.floor(Math.random() * p.length)], root: 48 + Math.floor(Math.random() * 12), harm: kind === 'interval' && Math.random() < 0.25 };
@@ -520,7 +536,7 @@ function worksheet(box, kind) {
       const ok = q.opts[+b.dataset.k] === q.a; st.t++; if (ok) { st.r++; right++; } save();
       b.style.background = ok ? 'var(--good)' : 'var(--acc)'; b.style.color = '#fff';
       $('#wsf').innerHTML = ok ? '<span class="ok">Right.</span>' : `<span class="off">Answer: ${esc(q.a)}</span>`;
-      setTimeout(() => { delete box.dataset.lock; i++; draw(); }, ok ? 700 : 1800);
+      setTimeout(() => { delete box.dataset.lock; i++; if (box.isConnected) draw(); }, ok ? 700 : 1800);
     });
   };
   draw();
@@ -552,6 +568,7 @@ function readNotes(box, opts, total, done) {
   const buttons = () => { $('#rb').innerHTML = (level === 3 ? PCN.map((t, i) => [i, t]) : [0, 2, 4, 5, 7, 9, 11].map(i => [i, PCN[i]])).map(([v, t]) => `<button class="ans" data-v="${v}" style="min-width:64px">${t}</button>`).join(''); $('#rb').style.display = input === 'tap' ? 'flex' : 'none'; bind(); };
   const show = () => { $('#rs').innerHTML = Staff.staff({ clef: q.clef, key: q.key, notes: [q.n], stems: false }); };
   function next() {
+    if (!box.isConnected) return;
     if (n >= total) return finish();
     const c = clef === 'grand' ? (Math.random() < 0.5 ? 'treble' : 'bass') : clef;
     q = makeNote(c, level, q && q.step); n++; locked = false;
@@ -643,6 +660,7 @@ function readRhythm(box, opts, bars, done) {
     M.start({ bpm, beatsPerBar: 4, sub: 1 });
   }
   function nextBar() {
+    if (!box.isConnected) return;
     if (bar >= bars) {
       const avg = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
       $('#qf').innerHTML = `<b>Average ${avg}/100</b> over ${bars} bars.` + (avg >= 85 ? ' Move up a level or tempo.' : avg < 60 ? ' Slow the tempo and count out loud.' : '');
@@ -733,6 +751,7 @@ function vSources(V) {
 }
 
 /* ---------------- boot ---------------- */
+midiUI();
 if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => { }); }
 route();
 }

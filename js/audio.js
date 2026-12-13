@@ -66,6 +66,7 @@
     A.prevEnergy = A.prevEnergy * 0.5 + energy * 0.5;
     frame++;
     if (A.listeners.size === 0) return;
+    if (A.midiActive()) return; // MIDI frames take over while keys are held
     if (now < A.busyUntil) { A.listeners.forEach(fn => fn({ pitch: null, energy, chroma: null, chord: null, t: now, busy: true })); return; }
     const p = DSP.detectPitch(win, sr);
     let chroma = null, chord = null;
@@ -81,6 +82,58 @@
     }
     A.lastPitch = info;
     A.listeners.forEach(fn => fn({ pitch: info, energy, chroma, chord, t: now }));
+  }
+
+  /* ---------- MIDI input (Web MIDI: Chrome, Edge, Firefox, Opera; not Safari/iOS) ---------- */
+  A.midiOn = false; A.midiHeld = new Map(); A.midiLast = 0; A.midiSound = true; A.midiNames = []; A.midiStatus = null;
+  A.midiActive = () => A.midiOn && (A.midiHeld.size > 0 || performance.now() - A.midiLast < 600);
+  A.startMidi = async function () {
+    if (!navigator.requestMIDIAccess) throw new Error('nomidi');
+    const acc = await navigator.requestMIDIAccess({ sysex: false });
+    const hook = () => {
+      A.midiNames = [];
+      acc.inputs.forEach(inp => { inp.onmidimessage = onMidi; A.midiNames.push(inp.name || 'MIDI device'); });
+      A.midiStatus && A.midiStatus(A.midiNames);
+    };
+    acc.onstatechange = hook; hook();
+    A.midiOn = true; ctx();
+    midiLoop();
+    return A.midiNames;
+  };
+  function onMidi(e) {
+    const [st, n, v] = e.data, cmd = st & 0xf0;
+    const c = ctx();
+    const t = c.currentTime - Math.max(0, (performance.now() - e.timeStamp) / 1000);
+    if (cmd === 0x90 && v > 0) {
+      A.midiHeld.set(n, v); A.midiLast = performance.now();
+      A.onsetListeners.forEach(fn => fn(t, v / 127));
+      if (A.midiSound) midiTone(n, v);
+    } else if (cmd === 0x80 || (cmd === 0x90 && v === 0)) { A.midiHeld.delete(n); A.midiLast = performance.now(); }
+    else if (cmd === 0xb0 && (n === 123 || n === 120)) A.midiHeld.clear();
+  }
+  function midiTone(n, v) { // simple piano-ish voice that doesn't block the mic
+    const c = ctx(), t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = 'triangle'; o.frequency.value = DSP.midiToFreq(n, A.a4);
+    const peak = 0.05 + 0.2 * (v / 127);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+    o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 1.65);
+  }
+  function midiLoop() {
+    requestAnimationFrame(midiLoop);
+    if (!A.midiActive() || A.listeners.size === 0) return;
+    const notes = [...A.midiHeld.keys()].sort((a, b) => a - b);
+    const now = ctx().currentTime;
+    let pitch = null, chroma = null, chord = null;
+    if (notes.length) {
+      const m = notes[0];
+      pitch = { freq: DSP.midiToFreq(m, A.a4), clarity: 1, midi: m, near: m, cents: 0, name: DSP.midiName(m), midiInput: true };
+      chroma = new Float32Array(12); notes.forEach(k => chroma[k % 12] = 1);
+      chroma[notes[0] % 12] += 0.3; // bass note hints the root
+      let s = 0; for (let i = 0; i < 12; i++) s += chroma[i] * chroma[i]; s = Math.sqrt(s); for (let i = 0; i < 12; i++) chroma[i] /= s;
+      if (notes.length >= 2) chord = DSP.matchChord(chroma);
+      if (notes.length >= 2) pitch = Object.assign({}, pitch, { chordNotes: notes });
+    }
+    A.listeners.forEach(fn => fn({ pitch: notes.length === 1 ? pitch : (notes.length ? pitch : null), energy: notes.length ? 0.5 : 0, chroma, chord, t: now, midi: true }));
   }
 
   A.on = fn => { A.listeners.add(fn); return () => A.listeners.delete(fn); };
